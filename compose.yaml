@@ -1,0 +1,101 @@
+
+services:
+
+  # 1. MySQL 数据库
+  mysql:
+    image: mysql:8.4
+
+    container_name: agent-mysql
+
+    restart: unless-stopped
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mysql --protocol=TCP --host=127.0.0.1 --port=3306
+          --user="$${MYSQL_USER}" --password="$${MYSQL_PASSWORD}"
+          --database="$${MYSQL_DATABASE}" --execute="SELECT 1"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5m
+
+
+  # 2. FastAPI Agent
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: agent-api
+
+    restart: unless-stopped
+
+    environment:
+      APP_NAME: "${APP_NAME:-Agent API}"
+      DATABASE_URL: "mysql+asyncmy://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}"
+      CHECKPOINT_DATABASE_URL: "mysql+asyncmy://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}"
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL}
+
+    expose:
+      - "8000"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+
+  # 3. Nginx
+  nginx:
+    image: nginx:alpine
+
+    container_name: agent-nginx
+
+    restart: unless-stopped
+
+    ports:
+      - "${NGINX_PORT:-8080}:80"
+
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+    depends_on:
+      api:
+        condition: service_healthy
+
+
+# 持久化数据卷
+volumes:
+  mysql-data:
+    name: agent_docker_lesson27_mysql-data-v2
